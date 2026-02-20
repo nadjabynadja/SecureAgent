@@ -1,4 +1,4 @@
-"""Tests for the FIPS 140-2 audit logging system."""
+"""Tests for the FIPS 140-3 audit logging system."""
 
 import json
 
@@ -72,3 +72,14 @@ class TestAuditLog:
         assert d["details"]["key_id"] == "key-1"
         j = entry.to_json()
         assert "key-1" in j
+
+    def test_integrity_check_category(self, log):
+        """FIPS 140-3 INTEGRITY_CHECK audit category."""
+        entry = log.log(
+            AuditCategory.INTEGRITY_CHECK,
+            AuditSeverity.INFO,
+            "Software integrity verified",
+        )
+        assert entry.category == "integrity_check"
+        entries = log.get_entries(category=AuditCategory.INTEGRITY_CHECK)
+        assert len(entries) == 1

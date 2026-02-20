@@ -1,4 +1,4 @@
-"""Tests for FIPS 140-2 key management."""
+"""Tests for FIPS 140-3 key management (SSP lifecycle)."""
 
 import pytest
 
@@ -41,6 +41,8 @@ class TestKeyGeneration:
 
 
 class TestZeroization:
+    """SSP zeroization tests per FIPS 140-3 / ISO 19790 Section 7.8."""
+
     def test_zeroize_bytearray(self):
         data = bytearray(b"\xff" * 32)
         _zeroize_bytes(data)
@@ -56,6 +58,8 @@ class TestZeroization:
 
 
 class TestKeyStore:
+    """SSP store tests per FIPS 140-3 / SP 800-140E."""
+
     @pytest.fixture
     def store(self):
         return KeyStore()
@@ -119,3 +123,9 @@ class TestKeyStore:
         keys = store.list_keys()
         assert len(keys) == 2
         assert {k.key_id for k in keys} == {"k1", "k2"}
+
+    def test_eddsa_key_type(self, store):
+        """EdDSA key type support."""
+        store.store("ed-1", b"\x00" * 32, KeyType.EDDSA, "EdDSA-Ed25519")
+        meta = store.get_metadata("ed-1")
+        assert meta.key_type is KeyType.EDDSA

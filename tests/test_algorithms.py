@@ -1,4 +1,4 @@
-"""Tests for FIPS 140-2 approved cryptographic algorithms."""
+"""Tests for FIPS 140-3 approved cryptographic algorithms."""
 
 import os
 
@@ -15,10 +15,14 @@ from openclaw_fips.algorithms import (
     ecdsa_generate_key,
     ecdsa_sign,
     ecdsa_verify,
+    eddsa_generate_key,
+    eddsa_sign,
+    eddsa_verify,
     hash_digest,
     hkdf_derive,
     hmac_sign,
     hmac_verify,
+    kbkdf_derive,
     pbkdf2_derive,
     rsa_decrypt,
     rsa_encrypt,
@@ -106,7 +110,7 @@ class TestAESCBC:
 
 
 # ===================================================================
-# Hash functions
+# Hash functions (FIPS 180-4 + FIPS 202)
 # ===================================================================
 
 class TestHash:
@@ -121,6 +125,22 @@ class TestHash:
 
     def test_sha512(self):
         digest = hash_digest(HashAlgorithm.SHA_512, b"abc")
+        assert len(digest) == 64
+
+    def test_sha3_256(self):
+        """FIPS 202 SHA3-256."""
+        digest = hash_digest(HashAlgorithm.SHA3_256, b"abc")
+        assert len(digest) == 32
+        assert digest.hex().startswith("3a985da7")
+
+    def test_sha3_384(self):
+        """FIPS 202 SHA3-384."""
+        digest = hash_digest(HashAlgorithm.SHA3_384, b"abc")
+        assert len(digest) == 48
+
+    def test_sha3_512(self):
+        """FIPS 202 SHA3-512."""
+        digest = hash_digest(HashAlgorithm.SHA3_512, b"abc")
         assert len(digest) == 64
 
     def test_deterministic(self):
@@ -167,9 +187,15 @@ class TestHMAC:
         tag = hmac_sign(HashAlgorithm.SHA_512, key, b"data")
         assert len(tag) == 64
 
+    def test_sha3_256(self):
+        """HMAC-SHA3-256 support."""
+        key = os.urandom(32)
+        tag = hmac_sign(HashAlgorithm.SHA3_256, key, b"data")
+        assert len(tag) == 32
+
 
 # ===================================================================
-# RSA
+# RSA (FIPS 186-5)
 # ===================================================================
 
 class TestRSA:
@@ -210,7 +236,7 @@ class TestRSA:
 
 
 # ===================================================================
-# ECDSA
+# ECDSA (FIPS 186-5)
 # ===================================================================
 
 class TestECDSA:
@@ -222,9 +248,14 @@ class TestECDSA:
         key = ecdsa_generate_key("P-384")
         assert key.curve.name == "secp384r1"
 
+    def test_generate_p521(self):
+        """FIPS 186-5 P-521 support."""
+        key = ecdsa_generate_key("P-521")
+        assert key.curve.name == "secp521r1"
+
     def test_unapproved_curve(self):
         with pytest.raises(DisallowedAlgorithm):
-            ecdsa_generate_key("P-521")
+            ecdsa_generate_key("P-192")
 
     def test_sign_verify(self):
         key = ecdsa_generate_key("P-256")
@@ -237,6 +268,44 @@ class TestECDSA:
         sig = ecdsa_sign(key, b"original")
         with pytest.raises(InvalidSignature):
             ecdsa_verify(key.public_key(), sig, b"tampered")
+
+
+# ===================================================================
+# EdDSA (FIPS 186-5)
+# ===================================================================
+
+class TestEdDSA:
+    def test_generate_ed25519(self):
+        from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+        key = eddsa_generate_key("Ed25519")
+        assert isinstance(key, Ed25519PrivateKey)
+
+    def test_generate_ed448(self):
+        from cryptography.hazmat.primitives.asymmetric.ed448 import Ed448PrivateKey
+        key = eddsa_generate_key("Ed448")
+        assert isinstance(key, Ed448PrivateKey)
+
+    def test_unapproved_curve(self):
+        with pytest.raises(DisallowedAlgorithm):
+            eddsa_generate_key("Ed521")
+
+    def test_ed25519_sign_verify(self):
+        key = eddsa_generate_key("Ed25519")
+        data = b"EdDSA Ed25519 test"
+        sig = eddsa_sign(key, data)
+        eddsa_verify(key.public_key(), sig, data)
+
+    def test_ed448_sign_verify(self):
+        key = eddsa_generate_key("Ed448")
+        data = b"EdDSA Ed448 test"
+        sig = eddsa_sign(key, data)
+        eddsa_verify(key.public_key(), sig, data)
+
+    def test_wrong_data_fails_verify(self):
+        key = eddsa_generate_key("Ed25519")
+        sig = eddsa_sign(key, b"original")
+        with pytest.raises(Exception):
+            eddsa_verify(key.public_key(), sig, b"tampered")
 
 
 # ===================================================================
@@ -260,9 +329,17 @@ class TestECDH:
         key_ac = ecdh_derive_shared_key(alice, charlie.public_key())
         assert key_ab != key_ac
 
+    def test_p521_key_agreement(self):
+        """FIPS 186-5 P-521 ECDH support."""
+        alice = ecdh_generate_key("P-521")
+        bob = ecdh_generate_key("P-521")
+        key_a = ecdh_derive_shared_key(alice, bob.public_key())
+        key_b = ecdh_derive_shared_key(bob, alice.public_key())
+        assert key_a == key_b
+
 
 # ===================================================================
-# KDFs
+# KDFs (SP 800-132, SP 800-56C, SP 800-108)
 # ===================================================================
 
 class TestKDFs:
@@ -301,3 +378,19 @@ class TestKDFs:
     def test_hkdf_minimum_length(self):
         with pytest.raises(ValueError, match="key length"):
             hkdf_derive(os.urandom(32), key_length=8)
+
+    def test_kbkdf_derive(self):
+        """SP 800-108 KBKDF-HMAC-SHA-256 support."""
+        key_material = os.urandom(32)
+        derived = kbkdf_derive(key_material, label=b"test", context=b"ctx")
+        assert len(derived) == 32
+
+    def test_kbkdf_different_labels(self):
+        key_material = os.urandom(32)
+        key_a = kbkdf_derive(key_material, label=b"label-a", context=b"ctx")
+        key_b = kbkdf_derive(key_material, label=b"label-b", context=b"ctx")
+        assert key_a != key_b
+
+    def test_kbkdf_minimum_length(self):
+        with pytest.raises(ValueError, match="key length"):
+            kbkdf_derive(os.urandom(32), label=b"test", context=b"ctx", key_length=8)

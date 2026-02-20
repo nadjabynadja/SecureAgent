@@ -1,7 +1,7 @@
 """
 OpenClaw Gateway cryptographic integration layer.
 
-Provides FIPS 140-2 compliant cryptographic services tailored for
+Provides FIPS 140-3 compliant cryptographic services tailored for
 OpenClaw's gateway architecture:
 
   - **Message encryption**: End-to-end encryption for messages flowing

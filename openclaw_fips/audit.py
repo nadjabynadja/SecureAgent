@@ -1,11 +1,12 @@
 """
-FIPS 140-2 audit logging (Section 4.3, 4.7, 4.9).
+FIPS 140-3 audit logging (ISO 19790 Section 7.4, 7.8, 7.10).
 
-Records security-relevant events as required by FIPS 140-2, including:
-  - Module state transitions
-  - Self-test results (pass/fail)
+Records security-relevant events as required by FIPS 140-3, including:
+  - Module state transitions (including DEGRADED mode)
+  - Self-test results (pre-operational, periodic, conditional)
+  - Software integrity verification results
   - Authentication attempts
-  - Key lifecycle events (generation, usage, destruction, zeroization)
+  - SSP lifecycle events (generation, usage, destruction, zeroization)
   - Cryptographic operation invocations
   - Errors and security alarms
 
@@ -30,6 +31,7 @@ from typing import Any, Optional
 class AuditCategory(Enum):
     STATE_TRANSITION = "state_transition"
     SELF_TEST = "self_test"
+    INTEGRITY_CHECK = "integrity_check"
     AUTHENTICATION = "authentication"
     KEY_LIFECYCLE = "key_lifecycle"
     CRYPTO_OPERATION = "crypto_operation"

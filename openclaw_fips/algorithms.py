@@ -1,5 +1,5 @@
 """
-FIPS 140-2 approved cryptographic algorithm implementations.
+FIPS 140-3 approved cryptographic algorithm implementations.
 
 All functions in this module enforce the use of NIST-approved algorithms
 and parameters only. Non-approved algorithms or parameter sizes will raise
@@ -8,10 +8,14 @@ and parameters only. Non-approved algorithms or parameter sizes will raise
 Algorithms provided:
     Symmetric:  AES-GCM, AES-CBC (FIPS 197 / SP 800-38A/D)
     Hash:       SHA-256, SHA-384, SHA-512 (FIPS 180-4)
+                SHA3-256, SHA3-384, SHA3-512 (FIPS 202)
     MAC:        HMAC-SHA-256/384/512 (FIPS 198-1)
-    Signature:  RSA-PSS, ECDSA (FIPS 186-4)
+                HMAC-SHA3-256 (SP 800-185)
+    Signature:  RSA-PSS, ECDSA (FIPS 186-5)
+                EdDSA — Ed25519, Ed448 (FIPS 186-5)
     Encryption: RSA-OAEP (SP 800-56B)
     KDF:        PBKDF2, HKDF (SP 800-132, SP 800-56C)
+                KBKDF-HMAC (SP 800-108)
     KA:         ECDH (SP 800-56A)
 """
 
@@ -22,10 +26,23 @@ from typing import Optional
 
 from cryptography.hazmat.primitives import hashes, hmac, serialization
 from cryptography.hazmat.primitives.asymmetric import ec, padding, rsa, utils
+from cryptography.hazmat.primitives.asymmetric.ed25519 import (
+    Ed25519PrivateKey,
+    Ed25519PublicKey,
+)
+from cryptography.hazmat.primitives.asymmetric.ed448 import (
+    Ed448PrivateKey,
+    Ed448PublicKey,
+)
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 from cryptography.hazmat.primitives.ciphers import Cipher, algorithms, modes
 from cryptography.hazmat.primitives.kdf.hkdf import HKDF
 from cryptography.hazmat.primitives.kdf.pbkdf2 import PBKDF2HMAC
+from cryptography.hazmat.primitives.kdf.kbkdf import (
+    CounterLocation,
+    KBKDFHMAC,
+    Mode,
+)
 from cryptography.hazmat.primitives.padding import PKCS7
 
 from openclaw_fips.constants import (
@@ -34,6 +51,7 @@ from openclaw_fips.constants import (
     AES_GCM_TAG_LENGTH,
     APPROVED_AES_KEY_SIZES,
     APPROVED_EC_CURVES,
+    APPROVED_EDDSA_CURVES,
     APPROVED_RSA_KEY_SIZES,
     HKDF_MINIMUM_KEY_LENGTH,
     MINIMUM_HMAC_KEY_LENGTH,
@@ -55,6 +73,9 @@ def _hash_obj(algo: HashAlgorithm) -> hashes.HashAlgorithm:
         HashAlgorithm.SHA_256: hashes.SHA256,
         HashAlgorithm.SHA_384: hashes.SHA384,
         HashAlgorithm.SHA_512: hashes.SHA512,
+        HashAlgorithm.SHA3_256: hashes.SHA3_256,
+        HashAlgorithm.SHA3_384: hashes.SHA3_384,
+        HashAlgorithm.SHA3_512: hashes.SHA3_512,
     }
     return mapping[algo]()
 
@@ -66,6 +87,7 @@ def _ec_curve(curve_name: str) -> ec.EllipticCurve:
     mapping = {
         "P-256": ec.SECP256R1(),
         "P-384": ec.SECP384R1(),
+        "P-521": ec.SECP521R1(),
     }
     return mapping[curve_name]
 
@@ -153,18 +175,18 @@ def aes_cbc_decrypt(key: bytes, iv: bytes, ciphertext: bytes) -> bytes:
 
 
 # ===================================================================
-# Hash functions (FIPS 180-4)
+# Hash functions (FIPS 180-4, FIPS 202)
 # ===================================================================
 
 def hash_digest(algo: HashAlgorithm, data: bytes) -> bytes:
-    """Compute a FIPS-approved hash digest."""
+    """Compute a FIPS-approved hash digest (SHA-2 or SHA-3 family)."""
     h = hashes.Hash(_hash_obj(algo))
     h.update(data)
     return h.finalize()
 
 
 # ===================================================================
-# HMAC (FIPS 198-1)
+# HMAC (FIPS 198-1, SP 800-185)
 # ===================================================================
 
 def hmac_sign(algo: HashAlgorithm, key: bytes, data: bytes) -> bytes:
@@ -172,7 +194,7 @@ def hmac_sign(algo: HashAlgorithm, key: bytes, data: bytes) -> bytes:
     Compute an HMAC tag.
 
     Args:
-        algo: Hash algorithm to use (SHA-256/384/512).
+        algo: Hash algorithm to use (SHA-2 or SHA-3 family).
         key: HMAC key (must be >= 112 bits per SP 800-107).
         data: Message to authenticate.
 
@@ -208,7 +230,7 @@ def hmac_verify(algo: HashAlgorithm, key: bytes, data: bytes, tag: bytes) -> Non
 
 
 # ===================================================================
-# RSA key generation and operations (FIPS 186-4)
+# RSA key generation and operations (FIPS 186-5)
 # ===================================================================
 
 def rsa_generate_key(key_size: int = 3072) -> rsa.RSAPrivateKey:
@@ -227,7 +249,7 @@ def rsa_generate_key(key_size: int = 3072) -> rsa.RSAPrivateKey:
 
 
 def rsa_sign(private_key: rsa.RSAPrivateKey, data: bytes, algo: HashAlgorithm = HashAlgorithm.SHA_256) -> bytes:
-    """Sign data with RSA-PSS (FIPS 186-4 approved)."""
+    """Sign data with RSA-PSS (FIPS 186-5 approved)."""
     return private_key.sign(
         data,
         padding.PSS(
@@ -285,7 +307,7 @@ def rsa_decrypt(private_key: rsa.RSAPrivateKey, ciphertext: bytes, algo: HashAlg
 
 
 # ===================================================================
-# ECDSA key generation and operations (FIPS 186-4)
+# ECDSA key generation and operations (FIPS 186-5)
 # ===================================================================
 
 def ecdsa_generate_key(curve_name: str = "P-256") -> ec.EllipticCurvePrivateKey:
@@ -310,6 +332,46 @@ def ecdsa_verify(
     Raises ``cryptography.exceptions.InvalidSignature`` on failure.
     """
     public_key.verify(signature, data, ec.ECDSA(_hash_obj(algo)))
+
+
+# ===================================================================
+# EdDSA key generation and operations (FIPS 186-5)
+# ===================================================================
+
+def eddsa_generate_key(curve_name: str = "Ed25519") -> Ed25519PrivateKey | Ed448PrivateKey:
+    """
+    Generate an EdDSA key pair.
+
+    Args:
+        curve_name: "Ed25519" or "Ed448".
+
+    Returns:
+        Private key object (Ed25519PrivateKey or Ed448PrivateKey).
+    """
+    if curve_name not in APPROVED_EDDSA_CURVES:
+        raise DisallowedAlgorithm(f"EdDSA curve {curve_name}")
+    if curve_name == "Ed25519":
+        return Ed25519PrivateKey.generate()
+    else:
+        return Ed448PrivateKey.generate()
+
+
+def eddsa_sign(private_key: Ed25519PrivateKey | Ed448PrivateKey, data: bytes) -> bytes:
+    """Sign data with EdDSA (Ed25519 or Ed448). No separate hash parameter — EdDSA uses its own internal hash."""
+    return private_key.sign(data)
+
+
+def eddsa_verify(
+    public_key: Ed25519PublicKey | Ed448PublicKey,
+    signature: bytes,
+    data: bytes,
+) -> None:
+    """
+    Verify an EdDSA signature.
+
+    Raises ``cryptography.exceptions.InvalidSignature`` on failure.
+    """
+    public_key.verify(signature, data)
 
 
 # ===================================================================
@@ -344,7 +406,7 @@ def ecdh_derive_shared_key(
 
 
 # ===================================================================
-# Key derivation functions (SP 800-132, SP 800-56C)
+# Key derivation functions (SP 800-132, SP 800-56C, SP 800-108)
 # ===================================================================
 
 def pbkdf2_derive(
@@ -402,13 +464,55 @@ def hkdf_derive(
     return kdf.derive(input_key_material)
 
 
+def kbkdf_derive(
+    key_material: bytes,
+    label: bytes,
+    context: bytes,
+    key_length: int = 32,
+) -> bytes:
+    """
+    Derive a key using KBKDF in Counter Mode with HMAC-SHA-256 (SP 800-108).
+
+    This is the Key-Based Key Derivation Function required by FIPS 140-3
+    for key derivation from existing key material.
+
+    Args:
+        key_material: Input key material.
+        label: Purpose/label for the derived key.
+        context: Context information binding the key to its use.
+        key_length: Desired output length in bytes (>= 16).
+    """
+    if key_length < HKDF_MINIMUM_KEY_LENGTH:
+        raise ValueError(
+            f"KBKDF key length must be >= {HKDF_MINIMUM_KEY_LENGTH} bytes, got {key_length}"
+        )
+    kdf = KBKDFHMAC(
+        algorithm=hashes.SHA256(),
+        mode=Mode.CounterMode,
+        length=key_length,
+        rlen=4,
+        llen=4,
+        location=CounterLocation.BeforeFixed,
+        label=label,
+        context=context,
+        fixed=None,
+    )
+    return kdf.derive(key_material)
+
+
 # ===================================================================
 # Key serialization helpers
 # ===================================================================
 
 def serialize_public_key(key) -> bytes:
     """Serialize a public key to PEM format."""
-    return key.public_key().public_bytes(
+    if isinstance(key, (Ed25519PrivateKey, Ed448PrivateKey)):
+        pub = key.public_key()
+    elif hasattr(key, 'public_key'):
+        pub = key.public_key()
+    else:
+        pub = key
+    return pub.public_bytes(
         encoding=serialization.Encoding.PEM,
         format=serialization.PublicFormat.SubjectPublicKeyInfo,
     )

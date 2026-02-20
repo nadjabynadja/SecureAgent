@@ -1,14 +1,18 @@
 """
-FIPS 140-2 key management (Section 4.7).
+FIPS 140-3 key management (ISO 19790 Section 7.8 / SP 800-140E).
 
-Handles the full lifecycle of Critical Security Parameters (CSPs):
+Handles the full lifecycle of Sensitive Security Parameters (SSPs):
   - Generation using approved RBG (random bit generator)
   - Secure in-memory storage with access control
   - Zeroization on destruction or error
 
-Per FIPS 140-2, all CSPs must be generated within the module boundary
-using an approved RBG, stored in protected form, and zeroized when
+Per FIPS 140-3 / SP 800-140E, all SSPs must be generated within the module
+boundary using an approved RBG, stored in protected form, and zeroized when
 no longer needed.
+
+Note: FIPS 140-3 replaces the FIPS 140-2 term "Critical Security Parameters"
+(CSPs) with the broader "Sensitive Security Parameters" (SSPs), which
+encompasses both CSPs and Public Security Parameters (PSPs).
 """
 
 from __future__ import annotations
@@ -36,6 +40,7 @@ class KeyType(Enum):
     RSA = "RSA"
     ECDSA = "ECDSA"
     ECDH = "ECDH"
+    EDDSA = "EdDSA"
     DERIVED = "DERIVED"
 
 
@@ -49,7 +54,7 @@ class KeyState(Enum):
 
 @dataclass
 class KeyMetadata:
-    """Metadata for a managed cryptographic key."""
+    """Metadata for a managed cryptographic key (SSP)."""
     key_id: str
     key_type: KeyType
     algorithm: str
@@ -60,12 +65,19 @@ class KeyMetadata:
     usage_count: int = 0
 
 
+# Number of overwrite passes for zeroization (FIPS 140-3 requires
+# verification that zeroization was effective; multiple passes add
+# defence-in-depth for software modules).
+_ZEROIZE_PASSES = 3
+
+
 def _zeroize_bytes(data: bytearray) -> None:
     """
-    Overwrite a bytearray with zeros to destroy key material.
+    Overwrite a bytearray with zeros to destroy key material (SSP zeroization).
 
     Uses ctypes.memset for a non-optimizable write to ensure the compiler
-    does not elide the zeroization.
+    does not elide the zeroization. Performs multiple passes and verifies
+    the result per FIPS 140-3 / ISO 19790 Section 7.8.
 
     Raises:
         ZeroizationError: If the buffer cannot be verified as zeroed.
@@ -75,15 +87,13 @@ def _zeroize_bytes(data: bytearray) -> None:
     length = len(data)
     if length == 0:
         return
-    # Use ctypes for a write that cannot be optimized away
-    ctypes.memset(
-        (ctypes.c_char * length).from_buffer(data),
-        0,
-        length,
-    )
-    # Verify zeroization
+    # Multi-pass overwrite for defence-in-depth
+    buf_ptr = (ctypes.c_char * length).from_buffer(data)
+    for _pass in range(_ZEROIZE_PASSES):
+        ctypes.memset(buf_ptr, 0, length)
+    # Verify zeroization (FIPS 140-3 requires verification)
     if any(b != 0 for b in data):
-        raise ZeroizationError("Zeroization verification failed")
+        raise ZeroizationError("SSP zeroization verification failed")
 
 
 def generate_symmetric_key(size_bits: int = 256) -> bytes:
@@ -127,10 +137,15 @@ def generate_hmac_key(size_bytes: int = 32) -> bytes:
 
 class KeyStore:
     """
-    Secure in-memory key store for Critical Security Parameters.
+    Secure in-memory key store for Sensitive Security Parameters (SSPs).
 
     Keys are stored as mutable ``bytearray`` objects so they can be
     reliably zeroized on destruction. Access is serialized with a lock.
+
+    Per FIPS 140-3 / SP 800-140E, the key store enforces:
+      - SSP generation within the module boundary
+      - SSP zeroization with verification on destruction
+      - SSP state tracking through the full lifecycle
     """
 
     def __init__(self) -> None:
@@ -146,7 +161,7 @@ class KeyStore:
         algorithm: str,
     ) -> KeyMetadata:
         """
-        Store key material in the key store.
+        Store key material (SSP) in the key store.
 
         The raw bytes are copied into a mutable bytearray for later
         zeroization. The original ``bytes`` object should be discarded
@@ -206,8 +221,9 @@ class KeyStore:
         """
         Zeroize and remove a key from the store.
 
-        Per FIPS 140-2 Section 4.7.6, all plaintext CSPs must be zeroized
-        when they are no longer needed.
+        Per FIPS 140-3 / ISO 19790 Section 7.8, all plaintext SSPs must
+        be zeroized when they are no longer needed, and the zeroization
+        must be verified.
         """
         with self._lock:
             if key_id not in self._keys:

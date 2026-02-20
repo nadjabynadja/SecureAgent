@@ -4,8 +4,8 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "openclaw-fips"
-version = "1.0.0"
-description = "FIPS 140-2 compliant cryptographic module for OpenClaw AI agent framework"
+version = "2.0.0"
+description = "FIPS 140-3 compliant cryptographic module for OpenClaw AI agent framework"
 requires-python = ">=3.10"
 license = {text = "Apache-2.0"}
 dependencies = [
